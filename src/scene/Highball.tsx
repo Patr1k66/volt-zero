@@ -2,16 +2,15 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import type { Motion } from './motion'
-import { edgeLight, sodaLight } from './glassOptics'
+import { edgeLight, iceLight, sodaLight } from './glassOptics'
+import { Foam } from './Foam'
 import {
-  citrusGeometry, FLOOR, iceGeometry, INNER, meniscus, ripple, seeded, TAU, tumbler,
+  citrusGeometry, FLOOR, iceGeometry, INNER, seeded, TAU, tumbler,
 } from './glassGeometry'
 
 type Props = { motion: Motion; color: string }
 
-const DEW = 430
-const CO2 = 320
-const SPRAY = 68
+const DEW = 257
 const CUBES = [
   { pitch: -.18, roll: .08, spin: .44, size: .509 },
   { pitch: .46, roll: -.21, spin: -.09, size: .505 },
@@ -52,6 +51,7 @@ function Garnish({ motion, color }: Props) {
   const cubes = useRef<THREE.InstancedMesh>(null!)
   const slices = useRef<THREE.InstancedMesh>(null!)
   const obj = useMemo(() => new THREE.Object3D(), [])
+  const primed = useRef(false)
   const columns = useMemo(() => [
     { height: 1.18, base: FLOOR, velocity: 0 },
     { height: 1.06, base: FLOOR, velocity: 0 },
@@ -60,26 +60,33 @@ function Garnish({ motion, color }: Props) {
   useEffect(() => () => citrus.dispose(), [citrus])
 
   useFrame((_, delta) => {
-    if (!motion.glass) return
+    if (!motion.glass) {
+      primed.current = false
+      return
+    }
     const t = motion.reduced ? 0 : motion.time
     const level = motion.impact.y
-    // Two pairs of cubes in contact. Net upward force is the displaced
-    // fraction of water minus relative ice density. Clamp lag on scroll seeks.
-    const dt = Math.min(delta, .033)
-    for (const [i, pile] of columns.entries()) {
+    const dt = Math.min(delta, .1)
+    for (let i = 0; i < columns.length; i++) {
+      const pile = columns[i]
       const rho = .917
       const wave = motion.reduced ? 0 : (.019 + motion.flow * .025) * Math.sin(t * 3.2 + i * 2)
-      const waterline = level + wave
-      const target = Math.max(FLOOR, waterline - pile.height * rho)
-      if (motion.reduced || Math.abs(target - pile.base) > .27) {
+      // Equilibrium displaces a water column equal to the weight of the ice.
+      // Analytic critically damped buoyancy keeps the response continuous
+      // when the user changes scroll direction or the frame rate varies.
+      const draft = pile.height * rho
+      const target = Math.max(FLOOR, level + wave - draft)
+      if (motion.reduced || !primed.current) {
         pile.velocity = 0
         pile.base = target
+      } else {
+        const omega = 18 / Math.sqrt(draft)
+        const offset = pile.base - target
+        const impulse = pile.velocity + offset * omega
+        const decay = Math.exp(-omega * dt)
+        pile.base = Math.max(FLOOR, target + (offset + impulse * dt) * decay)
+        pile.velocity = (pile.velocity - omega * impulse * dt) * decay
       }
-      const immersed = THREE.MathUtils.clamp((waterline - pile.base) / pile.height, 0, 1)
-      pile.velocity += (immersed / rho - 1) * 92 * dt
-      pile.velocity *= Math.exp(-7 * dt)
-      pile.base = Math.max(FLOOR, pile.base + pile.velocity * dt)
-      if (pile.base === FLOOR) pile.velocity = Math.max(0, pile.velocity)
       const drift = THREE.MathUtils.smoothstep(pile.base - FLOOR, 0, .35)
       for (let j = 0; j < 2; j++) {
         const k = i * 2 + j
@@ -98,6 +105,7 @@ function Garnish({ motion, color }: Props) {
         cubes.current.setMatrixAt(k, obj.matrix)
       }
     }
+    primed.current = true
     cubes.current.instanceMatrix.needsUpdate = true
 
     for (let i = 0; i < 2; i++) {
@@ -118,9 +126,9 @@ function Garnish({ motion, color }: Props) {
   return (
     <>
       <instancedMesh ref={cubes} args={[ice, undefined, CUBES.length]} frustumCulled={false} renderOrder={1}>
-        <meshPhysicalMaterial color="#d9efff" ior={1.31} transmission={.78} thickness={.48}
-          roughness={.071} transparent opacity={.92} clearcoat={.7} clearcoatRoughness={.056}
-          attenuationDistance={1.1} attenuationColor="#b0deff" envMapIntensity={1.68} />
+        <meshPhysicalMaterial color="#d9efff" ior={1.31} transmission={.72} onBeforeCompile={iceLight} thickness={.48}
+          roughness={.049} transparent opacity={.94} clearcoat={.16} clearcoatRoughness={.025}
+          attenuationDistance={1.05} attenuationColor="#b0deff" envMapIntensity={1.44} />
       </instancedMesh>
       <instancedMesh ref={slices} args={[citrus, undefined, 2]} frustumCulled={false}>
         <meshPhysicalMaterial vertexColors roughness={.43} clearcoat={.22} clearcoatRoughness={.18}
@@ -130,71 +138,9 @@ function Garnish({ motion, color }: Props) {
   )
 }
 
-function Carbonation({ motion, color }: Props) {
-  const gas = useRef<THREE.InstancedMesh>(null!)
-  const spray = useRef<THREE.InstancedMesh>(null!)
-  const obj = useMemo(() => new THREE.Object3D(), [])
-  const particles = useMemo(() => {
-    const rand = seeded(893)
-    return Array.from({ length: CO2 + SPRAY }, () => ({
-      azimuth: rand() * TAU, distance: Math.sqrt(rand()), offset: rand(),
-      size: .004 + .014 * rand() ** 3, speed: .15 + .35 * rand(),
-    }))
-  }, [])
-  useFrame(() => {
-    if (!motion.glass) return
-    const t = motion.reduced ? 0 : motion.time
-    const h = motion.impact.y - FLOOR
-    gas.current.count = Math.round(CO2 * motion.fill ** .74)
-    spray.current.visible = motion.flow > .01 && motion.head > .99
-    for (let i = 0; i < gas.current.count; i++) {
-      const p = particles[i]
-      const rise = (p.offset + t * p.speed) % 1
-      const radius = p.distance * .685 + .019 * Math.sin(13 * rise + p.azimuth)
-      obj.position.set(radius * Math.cos(p.azimuth), FLOOR + h * rise, radius * Math.sin(p.azimuth))
-      obj.scale.setScalar(p.size * (.64 + .63 * rise) * Math.min(1, h * 9))
-      obj.updateMatrix()
-      gas.current.setMatrixAt(i, obj.matrix)
-    }
-    gas.current.instanceMatrix.needsUpdate = true
-    if (!spray.current.visible) return
-    for (let i = 0; i < SPRAY; i++) {
-      const p = particles[CO2 + i]
-      const phase = (p.offset + t * (1.25 + 3 * p.speed)) % 1
-      const radius = .061 + p.distance * phase * .51
-      const y = phase * (1 - phase) * (.16 + 3.52 * p.speed) * motion.flow
-      obj.position.set(motion.impact.x + radius * Math.cos(p.azimuth),
-        motion.impact.y + y, motion.impact.z + radius * Math.sin(p.azimuth))
-      const size = (.008 + p.size) * (1 - phase * .55) * motion.flow
-      obj.scale.set(size, size * (1 + 1.4 * Math.abs(phase - .5)), size)
-      obj.updateMatrix()
-      spray.current.setMatrixAt(i, obj.matrix)
-    }
-    spray.current.instanceMatrix.needsUpdate = true
-  })
-
-  return (
-    <>
-      <instancedMesh ref={gas} args={[undefined, undefined, CO2]} frustumCulled={false}>
-        <sphereGeometry args={[1, 8, 5]} />
-        <meshStandardMaterial color="#f4ffff" emissive={color} emissiveIntensity={1.65}
-          roughness={.09} metalness={.24} />
-      </instancedMesh>
-      <instancedMesh ref={spray} args={[undefined, undefined, SPRAY]} frustumCulled={false}>
-        <sphereGeometry args={[1, 9, 6]} />
-        <meshPhysicalMaterial color={color} emissive={color} emissiveIntensity={.47}
-          roughness={.06} clearcoat={1} transparent opacity={.88} />
-      </instancedMesh>
-    </>
-  )
-}
-
 function Drink({ motion, color }: Props) {
-  const surface = useMemo(meniscus, [])
   const volume = useRef<THREE.Group>(null!)
   const walls = useRef<THREE.Group>(null!)
-  const top = useRef<THREE.Mesh>(null!)
-  useEffect(() => () => surface.dispose(), [surface])
   useFrame(() => {
     if (!motion.glass) return
     volume.current.visible = motion.fill > .0001
@@ -202,8 +148,6 @@ function Drink({ motion, color }: Props) {
     const h = Math.max(.001, motion.impact.y - WATER_BASE)
     walls.current.position.y = WATER_BASE + h / 2
     walls.current.scale.y = h
-    top.current.position.y = motion.impact.y
-    ripple(surface, motion.impact, motion.flow * Math.min(1, 7 * h), motion.reduced ? 0 : motion.time)
   })
 
   return (
@@ -214,20 +158,16 @@ function Drink({ motion, color }: Props) {
         <mesh>
           <cylinderGeometry args={[WATER_RADIUS, WATER_RADIUS, 1, 96]} />
           <meshStandardMaterial color={color} onBeforeCompile={sodaLight}
-            side={THREE.BackSide} roughness={.26} metalness={.21} />
+            side={THREE.BackSide} roughness={.18} metalness={0} />
         </mesh>
         <mesh renderOrder={2}>
           <cylinderGeometry args={[WATER_RADIUS, WATER_RADIUS, 1, 96, 1, true]} />
           <meshPhysicalMaterial color={color} emissive={color} emissiveIntensity={.14}
-            transparent opacity={.24} transmission={.35} thickness={.36} ior={1.335}
+            transparent opacity={.19} transmission={.47} thickness={.36} ior={1.335}
             roughness={.11} depthWrite={false} />
         </mesh>
       </group>
-      <mesh ref={top} geometry={surface} renderOrder={2}>
-        <meshPhysicalMaterial color={color} roughness={.07} ior={1.335} transmission={.36}
-          thickness={.16} transparent opacity={.87} emissive={color} emissiveIntensity={.18}
-          clearcoat={.66} clearcoatRoughness={.04} />
-      </mesh>
+      <Foam motion={motion} color={color} />
     </group>
   )
 }
@@ -239,13 +179,12 @@ export function Highball({ motion, color }: Props) {
     <>
       <mesh geometry={glass} renderOrder={4}>
         <meshPhysicalMaterial color="#eefaff" ior={1.51} transmission={.985} thickness={.075}
-          onBeforeCompile={edgeLight} roughness={.036} transparent opacity={.43} depthWrite={false}
-          envMapIntensity={1.32} attenuationColor="#d2fff9" attenuationDistance={1.28} />
+          onBeforeCompile={edgeLight} roughness={.024} transparent opacity={.46} depthWrite={false}
+          envMapIntensity={1.56} attenuationColor="#d2fff9" attenuationDistance={1.28} />
       </mesh>
       <Condensation />
       <Drink motion={motion} color={color} />
       <Garnish motion={motion} color={color} />
-      <Carbonation motion={motion} color={color} />
     </>
   )
 }

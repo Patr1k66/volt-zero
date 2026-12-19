@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
+import { waterOptics } from './Condensation'
 import { makeLid, tabPivot, valvePivot } from './lidGeometry'
 import { mistFragment, mistVertex } from './lidMist'
 import { smooth, type Motion } from './motion'
@@ -17,10 +18,10 @@ function brushedMetal() {
   const height = 512
   const pixels = new Uint8Array(width * height * 4)
   for (let y = 0; y < height; y++) {
-    const grain = 140 + 63 * hash(y)
+    const grain = 201 + 42 * hash(y)
     for (let x = 0; x < width; x++) {
       const i = y * width + x
-      pixels[4 * i + 1] = grain + 50 * hash(i)
+      pixels[4 * i + 1] = grain + 12 * hash(i)
     }
   }
   // MeshStandardMaterial takes roughness from the green channel.
@@ -31,6 +32,33 @@ function brushedMetal() {
   map.magFilter = THREE.LinearFilter
   map.needsUpdate = true
   return map
+}
+
+// The pressed plate receives a narrow shadow near the rolled lip. The pull
+// tab occludes progressively less of the softboxes as it leaves the plate.
+function pressedAlloy() {
+  const lift = { value: 0 }
+  const compile: THREE.MeshStandardMaterial['onBeforeCompile'] = shader => {
+    shader.uniforms.leverLift = lift
+    shader.vertexShader = 'varying vec2 vPlate;\n' + shader.vertexShader
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n vPlate = position.xz;')
+    shader.fragmentShader = 'varying vec2 vPlate; uniform float leverLift;\n' + shader.fragmentShader
+      .replace('#include <opaque_fragment>', /* glsl */ `
+        vec2 p = vPlate - vec2(.012, .008);
+        float edge = smoothstep(.50, .612, length(vPlate));
+        float nearPin = 1. - smoothstep(.045, .18, length(p));
+        float underTab = length(p - vec2(0., clamp(p.y, -.28, .065)));
+        float spread = .047 + .125 * leverLift;
+        float width = mix(.152, .20, smoothstep(-.1, .32, -p.y));
+        float occlusion = 1. - smoothstep(width - .02, width + spread, underTab);
+        float contact = max(nearPin, occlusion * (1. - leverLift));
+        float brightness = max(max(outgoingLight.r, outgoingLight.g), outgoingLight.b);
+        float highlights = 1. / (1. + .72 * brightness);
+        outgoingLight *= highlights * (1. - .43 * contact) * (1. - .38 * edge);
+        #include <opaque_fragment>
+      `)
+  }
+  return { lift, compile }
 }
 
 function LidCondensation() {
@@ -51,8 +79,8 @@ function LidCondensation() {
   return (
     <instancedMesh ref={mesh} args={[undefined, undefined, 55]}>
       <sphereGeometry args={[1, 8, 6]} />
-      <meshPhysicalMaterial color="#c6d1d6" roughness={0.075} metalness={0.76}
-        transparent opacity={0.74} clearcoat={1} />
+      <meshPhysicalMaterial transmission={.9} ior={1.33} thickness={.016} roughness={.05}
+        onBeforeCompile={waterOptics} />
     </instancedMesh>
   )
 }
@@ -155,12 +183,15 @@ function PressureRelease({ motion, color }: Props) {
 export function Lid({ motion, color }: Props) {
   const body = useMemo(makeLid, [])
   const grain = useMemo(brushedMetal, [])
+  const plate = useMemo(pressedAlloy, [])
   const lever = useRef<THREE.Group>(null!)
   const panel = useRef<THREE.Group>(null!)
   useEffect(() => () => grain.dispose(), [grain])
-  useFrame(() => {
-    const angle = THREE.MathUtils.degToRad(65) * motion.tab
+  useFrame((_, dt) => {
+    const target = THREE.MathUtils.degToRad(65) * motion.tab
+    const angle = motion.reduced ? target : THREE.MathUtils.damp(lever.current.rotation.x, target, 40, dt)
     lever.current.rotation.x = angle
+    plate.lift.value = Math.sin(angle)
 
     // The panel tracks the tab's bottom front edge until the score tears.
     // Then the panel swings farther in and stays there when the lever returns.
@@ -168,9 +199,12 @@ export function Lid({ motion, color }: Props) {
     const depth = reach * Math.sin(angle) + 0.01 * Math.cos(angle) - 0.029
     const run = tabPivot - valvePivot + reach * Math.cos(angle) - 0.01 * Math.sin(angle)
     const contact = Math.atan2(depth, run)
-    panel.current.rotation.x = Math.max(contact, THREE.MathUtils.degToRad(103) * motion.valve)
+    const pressed = THREE.MathUtils.degToRad(103) * motion.valve
+    const hinge = motion.reduced ? pressed : THREE.MathUtils.damp(panel.current.rotation.x, pressed, 44, dt)
+    panel.current.rotation.x = Math.max(contact, hinge)
   })
-  const anodized = { color, metalness: 0.68, roughness: 0.3, clearcoat: 0.55 }
+  const aluminum = { metalness: 0.95, roughness: 0.12 }
+  const anodized = { ...aluminum, color, envMapIntensity: .82 }
   return (
     <group>
       <mesh position={[0, -0.36, 0]}>
@@ -178,30 +212,30 @@ export function Lid({ motion, color }: Props) {
         <meshStandardMaterial color="#0b0c0d" side={THREE.BackSide} roughness={0.9} />
       </mesh>
       <mesh geometry={body.plate}>
-        <meshStandardMaterial color="#bdc3c6" metalness={0.82} roughness={0.5}
-          envMapIntensity={0.76} roughnessMap={grain} />
+        <meshStandardMaterial color="#c5cbd1" {...aluminum}
+          envMapIntensity={0.87} roughnessMap={grain} onBeforeCompile={plate.compile} />
       </mesh>
       <mesh geometry={body.machined}>
-        <meshStandardMaterial color="#eff2f5" metalness={0.93} roughness={0.2} />
+        <meshStandardMaterial color="#d6dbe0" {...aluminum} envMapIntensity={.85} />
       </mesh>
       <mesh geometry={body.details}>
-        <meshStandardMaterial color="#7d878e" metalness={0.88} roughness={0.31} />
+        <meshStandardMaterial color="#879098" {...aluminum} />
       </mesh>
       <mesh geometry={body.score}>
         <meshStandardMaterial color="#393e43" metalness={0.65} roughness={0.46} />
       </mesh>
       <group ref={panel} position={[0, 0, valvePivot]}>
         <mesh geometry={body.panel} position={[0, 0, -valvePivot]}>
-          <meshStandardMaterial color="#b4bec5" metalness={0.81} roughness={0.51}
-            envMapIntensity={0.67} roughnessMap={grain} />
+          <meshStandardMaterial color="#a4adb5" {...aluminum}
+            envMapIntensity={0.66} roughnessMap={grain} onBeforeCompile={plate.compile} />
         </mesh>
       </group>
       <mesh geometry={body.anchor}>
-        <meshPhysicalMaterial {...anodized} />
+        <meshStandardMaterial {...anodized} />
       </mesh>
       <group ref={lever} position={[0, 0.033, tabPivot]}>
         <mesh geometry={body.tab} position={[0, -0.033, -tabPivot]}>
-          <meshPhysicalMaterial {...anodized} />
+          <meshStandardMaterial {...anodized} />
         </mesh>
       </group>
       <LidCondensation />

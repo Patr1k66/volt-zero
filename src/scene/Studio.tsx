@@ -1,7 +1,7 @@
-import { memo, useMemo, useRef } from 'react'
-import { Canvas, useFrame } from '@react-three/fiber'
+import { memo, useEffect, useMemo, useRef } from 'react'
+import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { Environment, Lightformer } from '@react-three/drei'
-import { MathUtils, Vector3, NeutralToneMapping, type Group } from 'three'
+import { MathUtils, NeutralToneMapping, Mesh, WebGLRenderTarget, type Group } from 'three'
 import { Backdrop } from './Backdrop'
 import { Can, AirDrops, lidY } from './Can'
 import { Highball } from './Highball'
@@ -11,26 +11,38 @@ import type { Flavor } from '../flavors'
 import type { SodaAudio } from '../audio'
 
 type Props = { motion: Motion; flavor: Flavor; audio: SodaAudio }
-const mix = MathUtils.lerp
+const { lerp: mix, damp } = MathUtils
 const pi = Math.PI
-const halfFov = 15 * pi / 180
+const framing = .5 / Math.tan(pi / 12)
+
+// A fixed HDR studio. All panels face the product. Only the practical lights
+// outside the cube change hue, so switching flavour never repaints the probe.
+const Softboxes = memo(function Softboxes() {
+  return (
+    <Environment resolution={256} frames={1}>
+      <color attach="background" args={['#303139']} />
+      <Lightformer intensity={1.04} scale={[7.6, 9]} position={[0, 0, 6]} />
+      <Lightformer intensity={4.6} scale={[1.45, 10]} position={[-4.8, .8, 3.2]} />
+      <Lightformer intensity={1.7} scale={[.29, 10]} position={[-5.2, .8, 1.65]} />
+      <Lightformer intensity={2.9} color="#e2ecff" scale={[.86, 11]} position={[5, 0, 2.45]} />
+      <Lightformer intensity={1.05} scale={[1.9, 9]} position={[5, -.8, -.3]} />
+      <Lightformer intensity={5.8} scale={[2.75, 9]} position={[4.2, 1.8, -4.4]} />
+      <Lightformer intensity={4.4} scale={[2.6, 7]} position={[-3.4, .45, -5]} />
+      <Lightformer intensity={6.8} scale={[8.5, 1.2]} position={[0, 5.2, -2]} />
+      <Lightformer intensity={1.4} scale={[6, 4]} position={[-1, 6, 1.7]} />
+      <Lightformer intensity={2.7} scale={[7, 1]} position={[0, -4, 2]} />
+    </Environment>
+  )
+})
 
 function Lights({color}: {color: string}) {
   return (
     <>
-      <Environment resolution={256} frames={1}>
-        <color attach="background" args={['#171819']} />
-        <Lightformer intensity={4.6} scale={[2.8,9,1]} position={[-5,1,3]} rotation-y={1.04} />
-        <Lightformer intensity={2.2} scale={[1,8,1]} position={[5,0,1]} rotation-y={-1.42} />
-        <Lightformer intensity={6.4} scale={[3,9,1]} position={[4,1,-4]} rotation-y={-2.37} />
-        <Lightformer intensity={2.2} scale={[6,5,1]} position={[-1,6,0]} rotation-x={pi/2} />
-        <Lightformer intensity={2.7} scale={[7,1,1]} position={[0,-4,2]} rotation-x={-1.18} />
-        <Lightformer intensity={3.3} scale={[3,7,1]} position={[-3,0,-5]} rotation-y={2.6} />
-      </Environment>
-      <ambientLight intensity={.32} />
-      <directionalLight position={[2,4,5]} intensity={1.25} />
-      <spotLight position={[-3,5,4]} angle={.75} penumbra={.87} intensity={59} />
-      <pointLight position={[-2.8,.5,-1.62]} intensity={19} color={color} />
+      <Softboxes />
+      <ambientLight intensity={.24} />
+      <directionalLight position={[2,4,5]} intensity={1.1} />
+      <spotLight position={[-3,5,4]} angle={.75} penumbra={.87} intensity={44} />
+      <pointLight position={[-2.8,.5,-1.62]} intensity={16} color={color} />
       <pointLight position={[2,-1.7,-1.5]} intensity={13} color={color} />
     </>
   )
@@ -39,62 +51,98 @@ function Lights({color}: {color: string}) {
 function Objects({motion,flavor,audio}: Props) {
   const can = useRef<Group>(null!)
   const glass = useRef<Group>(null!)
-  const focus = useMemo(() => new Vector3(),[])
-  const spin = useRef(0)
-  const last = useRef(0)
+  const rig = useMemo(() => ({
+    initialized: false, last: 0, released: -1,
+    focusX: 0, focusY: 0, distance: 0, yaw: 0, elevation: 0,
+  }), [])
+  const { gl, scene, camera } = useThree()
+  useEffect(() => {
+    // The refraction pass uses linear output without display tone mapping.
+    // Compile its opaque variants too, including the hidden fruit and soda.
+    const previous = gl.getRenderTarget()
+    const linear = new WebGLRenderTarget(1, 1)
+    try {
+      gl.setRenderTarget(linear)
+      scene.traverse(object => {
+        if (!(object instanceof Mesh)) return
+        const { material } = object
+        if (!material.transparent && !material.transmission) {
+          void gl.compileAsync(object, camera, scene)
+        }
+      })
+    } finally {
+      gl.setRenderTarget(previous)
+      linear.dispose()
+    }
+    void gl.compileAsync(scene, camera)
+  }, [gl, scene, camera])
 
-  useFrame(({camera, size}, dt) => {
+  useFrame(({size}, elapsed) => {
     const p = motion.progress
-    const t = motion.time += motion.reduced ? 0 : Math.min(dt,.065)
+    const dt = Math.min(elapsed, .08)
+    const t = motion.time += motion.reduced ? 0 : dt
+    const instant = !rig.initialized || motion.reduced
+    const follow = (value: number, target: number, speed = 16) =>
+      instant ? target : damp(value, target, speed, dt)
+    motion.pointerX = follow(motion.pointerX, motion.aimX, 9)
+    motion.pointerY = follow(motion.pointerY, motion.aimY, 9)
     sampleMotion(motion)
 
-    if (last.current < marks.pop && p >= marks.pop) audio.open()
+    if (rig.last < marks.pop && p >= marks.pop) {
+      rig.released = t
+      audio.open()
+    }
     audio.pour(motion.flow)
-    last.current = p
+    rig.last = p
 
     const aspect = size.width/size.height
     const mobile = aspect <= .91
     const info = smooth(.013,.146,p)
     const close = smooth(.254,marks.lid,p)
-    const out = smooth(.51,.612,p)
-    const tip = smooth(.57,.646,p)
+    const out = smooth(marks.open,.612,p)
+    const tip = smooth(.57,marks.pour,p)
     const lift = smooth(.533,.614,p)
-    const done = smooth(.807,.895,p)
-    const orbit = smooth(.825,1,p)
+    const done = smooth(marks.drained,.907,p)
+    const orbit = smooth(.844,1,p)
     const hover = (1-close)*(motion.reduced ? 0 : 1)
-    const shake = Math.sin(motion.burst*pi)*.024
-    const jolt = motion.reduced ? 0 : shake*Math.sin(t*82)
+    // A pressure impulse decays in wall time, even if the scroll stops there.
+    const age = t - rig.released
+    const jolt = motion.reduced || age > .31 ? 0 : .034 * Math.sin(age*61) * Math.exp(-13*age)
     const { pointerX: mx, pointerY: my } = motion
+    const product = can.current
 
-    // Reset manual rotations via the shortest arc when the story takes over.
-    if (p>.08 && motion.userSpin !== 0) {
-      spin.current = Math.atan2(Math.sin(spin.current),Math.cos(spin.current))
+    const turn = pi * (smooth(.004,.142,p) + smooth(.19,.317,p))
+    if (p > .08 && motion.userSpin !== 0) {
+      // Remove only complete turns. Never lerp back through all manual spins.
+      product.rotation.y -= Math.round((product.rotation.y - turn)/(2*pi)) * 2*pi
       motion.userSpin = 0
     }
-    spin.current = MathUtils.damp(spin.current,motion.userSpin,motion.dragging ? 31 : 9,dt)
-    const turn = pi * (smooth(.004,.142,p) + smooth(.19,.317,p))
+
     const roll = mix(-.285,-.04,info) + close*.04
     const tilt = mix(-.12,.025,info) + (.043*my+.022*Math.sin(t*.8))*hover
-    can.current.rotation.set(
-      tilt*(1-out)+.13*out*(1-done)+jolt,
-      turn + spin.current + (.115*mx + .032*Math.sin(t*.65))*hover + tip*.46 - done*.88,
-      roll + (.016*Math.cos(t*.96)-mx*.03)*hover + jolt - tip*2.00713 + done*2.27,
+    product.rotation.set(
+      follow(product.rotation.x, tilt*(1-out)+.13*out*(1-done)+jolt, 23),
+      follow(product.rotation.y, turn + motion.userSpin + (.115*mx + .032*Math.sin(t*.65))*hover
+        + tip*.46 - done*.88, motion.dragging ? 34 : 19),
+      follow(product.rotation.z, roll + (.016*Math.cos(t*.96)-mx*.03)*hover + jolt
+        - tip*MathUtils.degToRad(115) + done*2.27, 21),
       'ZXY',
     )
-    can.current.position.set(
-      -out*1.66 + jolt - smooth(.831,.925,p)*6.8,
-      hover*(.082+.052*Math.sin(t*1.35)) + jolt + lift*(1.28+.60*tip) - done*2.2,
-      -.09*out,
+    product.position.set(
+      follow(product.position.x, -out*1.66 + jolt - smooth(.838,.93,p)*6.8, 21),
+      follow(product.position.y, hover*(.082+.052*Math.sin(t*1.35)) + jolt
+        + lift*(1.28+.60*tip) - done*2.2, 21),
+      follow(product.position.z, -.09*out, 21),
     )
-    can.current.visible = p<.93
+    product.visible = product.position.x > -8.38
 
-    glass.current.position.set(.56, -3.08-(1-motion.glass)*4.3,0)
-    glass.current.visible = motion.glass>0
-    // Find both liquid endpoints after applying the can's compound rotation.
-    motion.spout.set(0,lidY+.018,.35).applyQuaternion(can.current.quaternion).add(can.current.position)
-    motion.target.copy(motion.impact).add(glass.current.position)
+    const vessel = glass.current
+    vessel.position.set(.56, follow(vessel.position.y, -3.08-(1-motion.glass)*4.3, 21), 0)
+    vessel.visible = motion.glass>0 || vessel.position.y > -7.33
+    // Bind both endpoints to the actual damped transforms in this frame.
+    motion.spout.set(0,lidY+.018,.35).applyQuaternion(product.quaternion).add(product.position)
+    motion.target.copy(motion.impact).add(vessel.position)
 
-    // Interpolate the optical target, elevation and distance independently.
     const heroView = mobile ? Math.max(7.85,3.55/aspect) : size.height < 500 ? 7.24 : size.height < 630 ? 6.6 : 6.08
     const specView = mobile ? Math.max(8.65, 6300/size.height) : Math.max(5.76, 5.84/aspect)
     const macroView = Math.max(2.78, 2.26/aspect)
@@ -104,22 +152,24 @@ function Objects({motion,flavor,audio}: Props) {
     view = mix(view,macroView,close)
     view = mix(view,actionView,out)
     view = mix(view,finalView,done)
-    const zoom = view/(2*Math.tan(halfFov))
-    const elev = mix(close*.942,.129,out) + orbit*.242
     const pan = smooth(.365,.449,p) - smooth(.45,.538,p)
-    const angle = close*(-.31-.38*pan)*(1-out) + orbit*2.18
     const y = mix(mobile ? -.52-.52*info : 0,mobile ? 1.19 : 1.595,close)
-    focus.set(
-      out*mix(mobile ? -1.12 : -.78,.56,done),
-      mix(y,mix(mobile ? -.46 : .108,mobile ? -2.02 : -1.73,done),out),
-      0,
-    )
+
+    // Damp the five degrees of freedom in orbit space. With a single filter
+    // shared by eye and lens there is no drift from the optical target.
+    rig.focusX = follow(rig.focusX, out*mix(mobile ? -1.12 : -.78,.56,done))
+    rig.focusY = follow(rig.focusY, mix(y,mix(mobile ? -.46 : .108,mobile ? -2.02 : -1.73,done),out))
+    rig.distance = follow(rig.distance, view*framing)
+    rig.elevation = follow(rig.elevation, mix(close*.942,.129,out) + orbit*.242)
+    rig.yaw = follow(rig.yaw, close*(-.31-.38*pan)*(1-out) + orbit*2.18)
+    const radius = Math.cos(rig.elevation)*rig.distance
     camera.position.set(
-      Math.sin(angle)*Math.cos(elev)*zoom,
-      Math.sin(elev)*zoom,
-      Math.cos(angle)*Math.cos(elev)*zoom,
-    ).add(focus)
-    camera.lookAt(focus)
+      rig.focusX + Math.sin(rig.yaw)*radius,
+      rig.focusY + Math.sin(rig.elevation)*rig.distance,
+      Math.cos(rig.yaw)*radius,
+    )
+    camera.rotation.set(-rig.elevation,rig.yaw,0,'YXZ')
+    rig.initialized = true
   },-1)
 
   return (
@@ -139,10 +189,10 @@ function Objects({motion,flavor,audio}: Props) {
 
 function Studio(props: Props) {
   return (
-    <Canvas dpr={[1,1.65]} camera={{ fov: 30, near: .08, far: 68, position: [0,0,11] }}
+    <Canvas dpr={[1, 2]} camera={{ fov: 30, near: .08, far: 68, position: [0,0,11] }}
       gl={{ antialias: true, alpha: false, powerPreference: 'high-performance', toneMapping: NeutralToneMapping }}
       onCreated={({gl}) => {
-        gl.transmissionResolutionScale = .68
+        gl.transmissionResolutionScale = .62
         gl.toneMapping = NeutralToneMapping
         gl.toneMappingExposure = 1.02
       }}
@@ -151,4 +201,5 @@ function Studio(props: Props) {
     </Canvas>
   )
 }
+
 export default memo(Studio)

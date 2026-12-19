@@ -116,26 +116,6 @@ export function citrusGeometry(color: string) {
 }
 
 export function meniscus() {
-  const surface = new THREE.RingGeometry(.0001, INNER, 72, 26)
-  surface.rotateX(-Math.PI / 2)
-  for (const attr of [surface.attributes.position, surface.attributes.normal]) {
-    if (attr instanceof THREE.BufferAttribute) attr.setUsage(THREE.DynamicDrawUsage)
-  }
-  return surface
-}
-
-export function ripple(surface: THREE.RingGeometry, at: THREE.Vector3, flow: number, time: number) {
-  const p = surface.attributes.position
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), z = p.getZ(i)
-    const r = Math.sqrt((x - at.x) ** 2 + (z - at.z) ** 2)
-    const edge = (x * x + z * z) / (INNER * INNER)
-    const contact = Math.exp(-r * r * 42)
-    const wave = .046 * Math.sin(23 * r - time * 12) / (1 + 2.9 * r)
-    const slosh = .009 * Math.sin(9 * x + 2.7 * time) * Math.cos(z * 11 - 1.8 * time)
-    const height = slosh + flow * (wave - .092 * contact)
-    p.setY(i, height * (1 - edge) + .022 * edge ** 12)
-  }
-  p.needsUpdate = true
-  surface.computeVertexNormals()
+  // Both layers use the same polar grid. Their vertices move entirely on the GPU.
+  return new THREE.RingGeometry(0, INNER - .002, 72, 26).rotateX(-Math.PI / 2)
 }

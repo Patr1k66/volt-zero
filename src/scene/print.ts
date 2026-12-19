@@ -120,8 +120,13 @@ function reversePanel(c: CanvasRenderingContext2D, flavor: Flavor) {
   c.restore()
 }
 
-export function makeLabel(flavor: Flavor) {
-  const c = printSurface(3072,1920)
+// The canvas and its GPU texture stay paired for the entire life of the can.
+export function createLabel() {
+  const surface = printSurface(3072,1920)
+  return { surface, texture: inkTexture(surface) }
+}
+
+export function printLabel(c: CanvasRenderingContext2D, flavor: Flavor) {
   const color = flavor.color
   c.fillStyle = color
   c.fillRect(0,0,3072,1920)
@@ -161,5 +166,4 @@ export function makeLabel(flavor: Flavor) {
   reversePanel(c,flavor)
   c.restore()
   textureDistress(c, 49500, color)
-  return inkTexture(c)
 }

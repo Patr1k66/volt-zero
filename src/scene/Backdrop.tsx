@@ -1,4 +1,4 @@
-import { useMemo, useEffect, useRef } from 'react'
+import { useMemo, useEffect, useLayoutEffect, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { Color, Vector2, ShaderMaterial } from 'three'
 import { inkTexture, lettering, printSurface } from './print'
@@ -75,11 +75,13 @@ export function Backdrop({motion,color}: {motion: Motion; color: string}) {
     cursor: {value: new Vector2()}, hero: {value: 1}, pour: {value: 0},
   }),[])
   useEffect(() => () => uniforms.title.value.dispose(),[uniforms])
+  useLayoutEffect(() => {
+    shader.current.uniforms.hue.value.set(color)
+  }, [color])
   useFrame(({size}) => {
     const { uniforms } = shader.current
     uniforms.size.value.set(size.width,size.height)
     uniforms.cursor.value.set(motion.pointerX, motion.pointerY)
-    uniforms.hue.value.set(color)
     uniforms.hero.value = 1 - smooth(0, .107, motion.progress)
     uniforms.pour.value = motion.glass
   })

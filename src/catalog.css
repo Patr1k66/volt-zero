@@ -98,3 +98,6 @@
 @media(prefers-reduced-motion:reduce) {
   .catalog *,#flavors { transition:none }
 }
+@media (hover:hover) and (pointer:fine) {
+  #flavors { transition:background-color .72s ease-in-out!important }
+}

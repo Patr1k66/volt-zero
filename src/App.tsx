@@ -19,7 +19,7 @@ const links = [
 export default function App() {
   const [motion] = useState(createMotion)
   const [audio] = useState(()=>new SodaAudio())
-  const { phase, go, cancel, percent } = useStory(motion)
+  const { phase, go, cancel, percent, offerMotion, enableMotion } = useStory(motion)
   const [flavorIndex,selectFlavor] = useState(0)
   const [sound,setSound] = useState(false)
   const [menu,setMenu] = useState(false)
@@ -164,6 +164,7 @@ export default function App() {
             {hero && <button className="scroll-link" onClick={()=>go(marks.info)} aria-label="Прокрутить к составу">
               <ArrowDown size={16}/> <span>Листай вниз</span>
             </button>}
+            {offerMotion && <button className="enable-motion" onClick={enableMotion}>Включить анимацию</button>}
             <div className="story-progress" />
           </div>
           {menu && <div className="shield" onClick={()=>setMenu(false)} />}

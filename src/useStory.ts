@@ -36,20 +36,33 @@ function desktopScroll(motion: Motion, update: () => void) {
     }
     update()
   }
-  ScrollTrigger.create({
+  const trigger = ScrollTrigger.create({
     trigger: '#story', start: 'top top', end: 'bottom bottom',
     onUpdate(self) {
+      const jump = Math.abs(self.progress - target)
       target = self.progress
+      // Smooth incremental wheel steps, but keep large navigation jumps instant.
+      if (motion.reduced && jump > .07) {
+        input = motion.progress = target
+        update()
+        return
+      }
       if (!moving) {
         moving = true
         gsap.ticker.add(tick)
       }
     },
   })
-  return () => gsap.ticker.remove(tick)
+  motion.progress = target = input = trigger.progress
+  update()
+  return () => {
+    gsap.ticker.remove(tick)
+  }
 }
 
 export function useStory(motion: Motion) {
+  const [override,setOverride] = useState(false)
+  const [offerMotion,setOfferMotion] = useState(false)
   const [percent,setPercent] = useState(0)
   const [phase,setPhase] = useState<Phase>('hero')
   const last = useRef<Phase>('hero')
@@ -74,8 +87,8 @@ export function useStory(motion: Motion) {
       if (current === 'pour') setPercent(fill)
     }
     const configure = () => {
-      motion.reduced = media.matches
-      if (media.matches) {
+      motion.reduced = media.matches && !override
+      if (motion.reduced) {
         motion.aimX = motion.pointerX = 0
         motion.aimY = motion.pointerY = 0
       }
@@ -86,7 +99,8 @@ export function useStory(motion: Motion) {
       mouse: '(hover: hover) and (pointer: fine)',
     }, ({ conditions }) => {
       configure()
-      if (conditions?.mouse && !motion.reduced) return desktopScroll(motion, update)
+      setOfferMotion(Boolean(conditions?.mouse && motion.reduced))
+      if (conditions?.mouse) return desktopScroll(motion, update)
       gsap.fromTo(motion, { progress: 0 }, {
         progress: 1, ease: 'none', onUpdate: update,
         scrollTrigger: {
@@ -115,7 +129,7 @@ export function useStory(motion: Motion) {
       window.removeEventListener('touchstart',cancel)
       window.removeEventListener('keydown',key)
     }
-  },[motion,cancel])
+  },[motion,cancel,override])
 
   const go = useCallback((target: number) => {
     cancel()
@@ -149,5 +163,5 @@ export function useStory(motion: Motion) {
       })
     }
   },[motion,cancel])
-  return { phase, go, cancel, percent }
+  return { phase, go, cancel, percent, offerMotion, enableMotion: () => setOverride(true) }
 }

@@ -198,6 +198,37 @@ export function useDprLimit() {
   return limit
 }
 
+// Keep a 4K screen from multiplying the cost of the transmission and MSAA passes.
+function DesktopBudget() {
+  const sample = useRef({ frames:0, seconds:0, wait:1 })
+  const [mouse] = useState(() => matchMedia('(hover:hover) and (pointer:fine)'))
+  useFrame(({ gl, viewport, size, setDpr }, dt) => {
+    if (size.width <= 1024 || !mouse.matches || document.hidden || dt > .25) return
+    const meter = sample.current
+    const dpr = viewport.dpr
+    const cap = Math.sqrt(2350000 / (size.width * size.height))
+    if (dpr > cap + .01) {
+      setDpr(cap)
+      meter.wait = 1
+      return
+    }
+    if ((meter.wait -= dt) > 0) return
+    meter.seconds += dt
+    meter.frames++
+    if (meter.seconds < 1) return
+    if (meter.frames / meter.seconds < 47) {
+      const floor = Math.min(.7, cap * .62)
+      if (dpr > floor + .01) {
+        gl.transmissionResolutionScale = .42
+        setDpr(Math.max(floor, dpr * .8))
+        meter.wait = 1
+      }
+    }
+    meter.frames = meter.seconds = 0
+  })
+  return null
+}
+
 function Studio(props: Props & { active: boolean }) {
   const limit = useDprLimit()
   return (
@@ -210,6 +241,7 @@ function Studio(props: Props & { active: boolean }) {
         gl.toneMappingExposure = 1.02
       }}
       fallback={<p className="webgl-error">Чтобы рассмотреть банку, включи WebGL 2 в браузере.</p>}>
+      <DesktopBudget />
       <Objects {...props} />
     </Canvas>
   )

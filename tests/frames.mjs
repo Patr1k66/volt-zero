@@ -1,7 +1,7 @@
 import { preview } from 'vite'
 import { chromium } from 'playwright'
 
-// Run after npm run build. DPR=2 exercises a 2560 x 1600 drawing buffer.
+// Run after npm run build. DPR=2 exercises the capped 1920 x 1200 drawing buffer.
 // Measure real requestAnimationFrame intervals, including stalls. These are
 // browser frame timings, not GPU timestamps or a cross-device performance SLA.
 const server = process.env.TEST_URL ? undefined : await preview({ preview: { host: '127.0.0.1', port: 4224 } })
@@ -34,13 +34,13 @@ try {
     const result = await page.evaluate(async () => {
       const next = () => new Promise(requestAnimationFrame)
       const frames = []
-      const max = document.documentElement.scrollHeight - innerHeight
+      const max = document.getElementById('story').offsetHeight - innerHeight
       let previous = await next()
       const start = previous
       do {
         const t = await next()
         scrollTo(0, max * Math.min(1, (t - start) / 8000))
-        const p = Number(document.documentElement.style.getPropertyValue('--progress'))
+        const p = Number(document.querySelector('.story-progress').style.getPropertyValue('--progress'))
         frames.push({ p, ms: t - previous })
         previous = t
       } while (previous - start < 9600)

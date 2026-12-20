@@ -17,6 +17,38 @@ function phaseAt(p: number) {
 
 type Phase = ReturnType<typeof phaseAt>
 
+// 5.5% per 60 Hz frame. The shorter input filter rounds the onset of each notch.
+const followRate = -60 * Math.log1p(-.055)
+
+function desktopScroll(motion: Motion, update: () => void) {
+  let target = motion.progress
+  let input = target
+  let moving = false
+  function tick(_: number, ms: number) {
+    // A stalled render should not consume several wheel frames at once.
+    const dt = Math.min(ms, 22) / 1000
+    input += (target - input) * -Math.expm1(-dt / .055)
+    motion.progress += (input - motion.progress) * -Math.expm1(-dt * followRate)
+    if (Math.max(Math.abs(input-target), Math.abs(motion.progress-target)) < .00002) {
+      motion.progress = input = target
+      gsap.ticker.remove(tick)
+      moving = false
+    }
+    update()
+  }
+  ScrollTrigger.create({
+    trigger: '#story', start: 'top top', end: 'bottom bottom',
+    onUpdate(self) {
+      target = self.progress
+      if (!moving) {
+        moving = true
+        gsap.ticker.add(tick)
+      }
+    },
+  })
+  return () => gsap.ticker.remove(tick)
+}
+
 export function useStory(motion: Motion) {
   const [percent,setPercent] = useState(0)
   const [phase,setPhase] = useState<Phase>('hero')
@@ -29,13 +61,15 @@ export function useStory(motion: Motion) {
 
   useLayoutEffect(() => {
     const media = matchMedia('(prefers-reduced-motion: reduce)')
+    // Scope frame-by-frame style changes to the progress line, not the entire page.
+    const bar = document.querySelector<HTMLElement>('.story-progress')!
     const update = () => {
       const current = phaseAt(motion.progress)
       if (current !== last.current) {
         setPhase(current)
         last.current = current
       }
-      document.documentElement.style.setProperty('--progress',String(motion.progress))
+      bar.style.setProperty('--progress',String(motion.progress))
       const fill = Math.round(100*fillAt(motion.progress))
       if (current === 'pour') setPercent(fill)
     }
@@ -47,8 +81,12 @@ export function useStory(motion: Motion) {
       }
     }
     const context = gsap.matchMedia()
-    context.add({ reduce: media.media, full: '(prefers-reduced-motion: no-preference)' }, () => {
+    context.add({
+      reduce: media.media, full: '(prefers-reduced-motion: no-preference)',
+      mouse: '(hover: hover) and (pointer: fine)',
+    }, ({ conditions }) => {
       configure()
+      if (conditions?.mouse && !motion.reduced) return desktopScroll(motion, update)
       gsap.fromTo(motion, { progress: 0 }, {
         progress: 1, ease: 'none', onUpdate: update,
         scrollTrigger: {
@@ -81,7 +119,7 @@ export function useStory(motion: Motion) {
 
   const go = useCallback((target: number) => {
     cancel()
-    const max = ScrollTrigger.maxScroll(window)
+    const max = document.getElementById('story')!.offsetHeight - window.innerHeight
     const state = {p: window.scrollY/max || 0}
     const distance = Math.abs(target-state.p)
     const pouring = target>=marks.serve && state.p < marks.filled

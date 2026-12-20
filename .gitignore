@@ -1,6 +1,7 @@
 node_modules
 dist
 .check
+.taste-skill
 *.local
 *.log
 .env*

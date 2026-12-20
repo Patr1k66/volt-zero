@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { Environment, Lightformer } from '@react-three/drei'
 import { MathUtils, NeutralToneMapping, Mesh, WebGLRenderTarget, type Group } from 'three'
@@ -35,7 +35,7 @@ const Softboxes = memo(function Softboxes() {
   )
 })
 
-function Lights({color}: {color: string}) {
+export function Lights({color}: {color: string}) {
   return (
     <>
       <Softboxes />
@@ -48,7 +48,7 @@ function Lights({color}: {color: string}) {
   )
 }
 
-function Objects({motion,flavor,audio}: Props) {
+function Objects({motion,flavor,audio,active}: Props & {active:boolean}) {
   const can = useRef<Group>(null!)
   const glass = useRef<Group>(null!)
   const rig = useMemo(() => ({
@@ -88,11 +88,11 @@ function Objects({motion,flavor,audio}: Props) {
     motion.pointerY = follow(motion.pointerY, motion.aimY, 9)
     sampleMotion(motion)
 
-    if (rig.last < marks.pop && p >= marks.pop) {
+    if (active && rig.last < marks.pop && p >= marks.pop) {
       rig.released = t
       audio.open()
     }
-    audio.pour(motion.flow)
+    audio.pour(active ? motion.flow : 0)
     rig.last = p
 
     const aspect = size.width/size.height
@@ -187,9 +187,22 @@ function Objects({motion,flavor,audio}: Props) {
   )
 }
 
-function Studio(props: Props) {
+export function useDprLimit() {
+  const [wide] = useState(() => matchMedia('(width > 1024px)'))
+  const [limit, setLimit] = useState(wide.matches ? 1.5 : 2)
+  useEffect(() => {
+    const resize = () => setLimit(wide.matches ? 1.5 : 2)
+    wide.addEventListener('change', resize)
+    return () => wide.removeEventListener('change', resize)
+  }, [wide])
+  return limit
+}
+
+function Studio(props: Props & { active: boolean }) {
+  const limit = useDprLimit()
   return (
-    <Canvas dpr={[1, 2]} camera={{ fov: 30, near: .08, far: 68, position: [0,0,11] }}
+    <Canvas dpr={[1, limit]} frameloop={props.active ? 'always' : 'demand'}
+      camera={{ fov: 30, near: .08, far: 68, position: [0,0,11] }}
       gl={{ antialias: true, alpha: false, powerPreference: 'high-performance', toneMapping: NeutralToneMapping }}
       onCreated={({gl}) => {
         gl.transmissionResolutionScale = .62

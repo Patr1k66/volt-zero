@@ -77,8 +77,8 @@ export function AirDrops({ motion, color }: {motion: Motion; color: string}) {
   )
 }
 
-export function Can({ motion, flavor }: { motion: Motion; flavor: Flavor }) {
-  const [{ surface, texture }] = useState(createLabel)
+export function Can({ motion, flavor, compact = false }: { motion: Motion; flavor: Flavor; compact?: boolean }) {
+  const [{ surface, texture }] = useState(() => createLabel(compact ? .5 : 1))
   useLayoutEffect(() => {
     printLabel(surface, flavor)
     texture.needsUpdate = true

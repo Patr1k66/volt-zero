@@ -23,7 +23,12 @@ button:focus-visible, .spin-zone:focus-visible { outline:2px solid var(--accent)
 button:disabled { cursor:default; opacity:.38 }
 ::selection { color:#0a0a0c; background:var(--accent) }
 #story { height:740svh }
-.studio,.screen { position:fixed; inset:0 }
+@media (hover:hover) and (pointer:fine) {
+  #story { height:calc(100svh + clamp(8000px, 1000svh, 13600px)) }
+  .studio { will-change:transform; transform:translateZ(0) }
+}
+.stage { position:sticky; top:0; height:100dvh; overflow:clip }
+.studio,.screen { position:absolute; inset:0 }
 .studio { pointer-events:none }
 .screen { z-index:2; pointer-events:none; user-select:none }
 .screen button,.magnet,.spin-zone { pointer-events:auto }
@@ -108,6 +113,7 @@ button:disabled { cursor:default; opacity:.38 }
 .swatches button:not([aria-pressed=true]):hover i { transform:scale(1.11) }
 .story-progress { position:absolute; bottom:0; height:2px; width:100%; transform:scaleX(var(--progress,0)); transform-origin:left; background:var(--accent) }
 .scene-name,.again { min-height:58px; gap:12px }
+.phase-ready .again { min-height:36px }
 #gauge { font:500 13px/1 var(--mono); color:var(--accent) }
 .shield { position:fixed; z-index:1; inset:0; background:#0003 }
 

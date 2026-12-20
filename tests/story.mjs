@@ -10,7 +10,7 @@ const browser = await chromium.launch({
 })
 const errors = []
 const mark = (page, p) => page.waitForFunction(p => {
-  const pos = Number(document.documentElement.style.getPropertyValue('--progress'))
+  const pos = Number(document.querySelector('.story-progress').style.getPropertyValue('--progress'))
   return Math.abs(pos-p) < .003
 }, p, {timeout:30000})
 
@@ -93,7 +93,7 @@ async function run(width,height,phone) {
   await assemble.click()
   await page.getByText('1,98 л',{exact:false}).waitFor()
   await button('Изменить микс').click()
-  await button('12 банок').click()
+  await modal.getByRole('button',{name:'12 банок'}).click()
   await button('Поровну').click()
   await button('Убрать Кислый лайм').click()
   await button('Добавить Ягодный микс').click()

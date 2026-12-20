@@ -1,4 +1,4 @@
-import { useState, useRef, forwardRef } from 'react'
+import { useState, useRef, forwardRef, useLayoutEffect } from 'react'
 import type { ButtonHTMLAttributes, CSSProperties } from 'react'
 import gsap from 'gsap'
 import { ArrowUpRight, Check, Minus, Plus, X } from 'lucide-react'
@@ -22,13 +22,21 @@ export function Magnetic({children, ...props}: ButtonHTMLAttributes<HTMLButtonEl
   )
 }
 
-export const Mixer = forwardRef<HTMLDialogElement>(function Mixer(_,ref) {
+export type Preset = { size:number; mix:number[] }
+export const Mixer = forwardRef<HTMLDialogElement, {preset: Preset | null}>(function Mixer({preset},ref) {
   const [size,setSize] = useState(6)
   const [mix,setMix] = useState([0,0,0])
   const [complete,setComplete] = useState(false)
   const count = mix.reduce((sum,n)=>sum+n,0)
   const style = { '--slots':size } as CSSProperties
   const slots = flavors.flatMap((f,i)=>Array<string>(mix[i]).fill(f.color))
+
+  useLayoutEffect(() => {
+    if (!preset) return
+    setMix(preset.mix)
+    setSize(preset.size)
+    setComplete(false)
+  }, [preset])
 
   function change(index: number, step: number) {
     if (count+step>size || mix[index]+step<0) return
